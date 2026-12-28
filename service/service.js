@@ -653,6 +653,78 @@ function launchApp(app, cb) {
   });
 }
 
+// The apps' own icons, read from this TV: first Samsung's store artwork, then the
+// icon the app was installed with. None are stored in this module.
+// Folder layout learned from AeroTizen (MIT), appArtwork.ts.
+var ICON_DIR = (typeof process !== 'undefined' && process.env && process.env.TVHOME_DEV_ICONS) || '/opt/share/webappservice/apps_icon';
+var iconCache = {}, iconInfos = null, iconWait = null, iconDiag = '';
+
+function imageType(b) {
+  if (!b || b.length < 100) return '';
+  if (b[0] === 0x89 && b[1] === 0x50) return 'image/png';
+  if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg';
+  return b.toString('binary', 0, 4) === 'RIFF' && b.toString('binary', 8, 12) === 'WEBP' ? 'image/webp' : '';
+}
+
+function appInfos(cb) {
+  if (iconInfos) return cb(iconInfos);
+  if (iconWait) return iconWait.push(cb);
+  iconWait = [cb];
+  function done(l) { if (!iconWait) return; var w = iconWait; iconWait = null; if (l.length) iconInfos = l; w.forEach(function (f) { f(l); }); }
+  setTimeout(function () { done([]); }, 20000);
+  try {
+    tizen.application.getAppsInfo(function (infos) {
+      var l = [];
+      for (var i = 0; i < infos.length; i++) l.push({ id: String(infos[i].id), name: String(infos[i].name || ''), icon: String(infos[i].iconPath || '') });
+      done(l);
+    }, function () { done([]); });
+  } catch (e) { done([]); }
+}
+
+function firstImage(paths, cb) {
+  var i = 0;
+  (function next() {
+    if (i >= paths.length) return cb(null);
+    var p = paths[i++];
+    fs.stat(p, function (err, st) {
+      if (err) iconDiag = err.code || 'error';
+      if (err || !st.isFile() || st.size > 2000000) return next();
+      fs.readFile(p, function (e, b) { var t = e ? '' : imageType(b); if (e) iconDiag = e.code || 'error'; t ? cb({ type: t, data: b }) : next(); });
+    });
+  })();
+}
+
+function appIcon(ids, name, cb) {
+  var key = ids[0];
+  if (iconCache[key]) return cb(iconCache[key]);
+  function store(l) {
+    var out = [];
+    l.forEach(function (id) { if (/^[0-9]{6,20}$/.test(id)) out.push(ICON_DIR + '/all/' + id + '/304x304.png', ICON_DIR + '/FirstScreen/' + id + '/250x250.png'); });
+    return out;
+  }
+  function keep(img) { if (img) iconCache[key] = img; cb(img); }
+  firstImage(store(ids), function (img) {
+    if (img) return keep(img);
+    appInfos(function (infos) {
+      var mine = infos.filter(function (a) { return ids.indexOf(a.id) >= 0; });
+      if (!mine.length && name) mine = infos.filter(function (a) { return normName(a.name) === normName(name); });
+      firstImage(mine.map(function (a) { return a.icon.replace(/^file:\/\//, ''); }).filter(function (p) { return /^\/.+\.(png|jpe?g|webp)$/i.test(p); }), keep);
+    });
+  });
+}
+
+// /icon/a/<known app> or /icon/i/<app id>
+function iconRequest(p, res) {
+  var m = /^\/icon\/([ai])\/([A-Za-z0-9._-]{1,100})$/.exec(p), app = m && m[1] === 'a' && APPS.hasOwnProperty(m[2]) ? APPS[m[2]] : null;
+  function miss() { res.writeHead(404, { 'Cache-Control': 'no-store' }); res.end(); }
+  if (!m || (m[1] === 'a' && !app)) return miss();
+  appIcon(app ? app.store.concat(app.ids) : [m[2]], app ? app.name : '', function (img) {
+    if (!img) return miss();
+    res.writeHead(200, { 'Content-Type': img.type, 'Content-Length': img.data.length, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400' });
+    res.end(img.data);
+  });
+}
+
 function appsBrowse(cb) {
   installedApps(function (err, list) {
     if (err) return cb(err);
@@ -1411,6 +1483,7 @@ function handle(req, res) {
   if (!isLocal(req)) return send(res, 403, { error: 'local only' });
   // Pictures are loaded by CSS, which can't send the custom header; they hold no tokens.
   if (p.indexOf('/wall/') === 0 && req.method === 'GET') return wallPicture(p, res);
+  if (p.indexOf('/icon/') === 0 && req.method === 'GET') return iconRequest(p, res);
   // An <img> can't send the header either; the camera's id is random.
   if (p.indexOf('/camha/') === 0 && req.method === 'GET') { var hc = camById(p.slice(7)); if (hc && hc.ha) return camHa(hc, res); res.writeHead(404); return res.end(); }
   var origin = PAGE_ORIGINS.indexOf(req.headers.origin) >= 0 ? req.headers.origin : null;
@@ -1447,7 +1520,7 @@ function handle(req, res) {
     });
   }
   if (p === '/switches') { config.samsungFeed = q.feed !== '0'; config.haOff = q.ha === '0'; mediaAt = 0; haCache = null; return ok(); }
-  if (p === '/diag') return ok({ error: serviceError, feed: feedDiag, node: typeof process !== 'undefined' ? process.version : '', tizen: !!hasTizen() });
+  if (p === '/diag') return ok({ error: serviceError, feed: feedDiag, icons: Object.keys(iconCache).length, iconError: iconDiag, node: typeof process !== 'undefined' ? process.version : '', tizen: !!hasTizen() });
   if (p === '/ha') return haValues(reply);
   if (p === '/cam/live') { var lc = camById(String(q.id || '')); return lc && lc.url ? camLive(lc, req, res, origin) : fail(new Error('nie ma takiej kamery')); }
   if (p === '/ha/entity') return haEntity(String(q.id || ''), reply);

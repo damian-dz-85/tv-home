@@ -4,7 +4,7 @@ Zmodyfikowana kopia [kingstonbenjamin/tizen-tvhome](https://github.com/kingstonb
 
 Zmiany:
 - kafelki CANAL+, Disney+ i SkyShowtime,
-- wybór i układanie aplikacji na ekranie głównym,
+- wybór i układanie aplikacji na ekranie głównym, z ikonami odczytanymi z telewizora,
 - zakładka Home Assistant: przełączniki, sceny i odczyty wybrane z telefonu (strona /encje),
 - kafelek "Wszystkie aplikacje" z listą aplikacji zainstalowanych na telewizorze.
 - zakładka Kamery: RTSP (H.264) lub kamery z Home Assistant, podgląd w rogu i pełny ekran (dodawanie na stronie /kamery),

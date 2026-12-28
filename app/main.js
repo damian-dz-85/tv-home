@@ -322,11 +322,29 @@
     renderShelf();
   }
 
+  // Real app icons come from the TV itself; the text mark stays until one has loaded.
+  var icons = {}; // url -> 1 loaded, 0 waiting, -1 none
+  function iconUrl(x) {
+    if (x.app) return API + '/icon/a/' + x.app;
+    var known = APPS.filter(function (a) { return sameApp(a, x); })[0];
+    return known ? API + '/icon/a/' + known.app : x.id ? API + '/icon/i/' + encodeURIComponent(x.id) : '';
+  }
+  function putIcon(tile, clip, x) {
+    var u = iconUrl(x);
+    if (preview || !u || icons[u] === -1) return;
+    function show() { var i = el('div', 'ico'); bgUrl(i, u); clear(clip); clip.appendChild(i); if (x.action === 'pin' && appIndex(x) >= 0) clip.appendChild(el('div', 'pin', '✓')); if (x.action) clip.appendChild(el('div', 'lbl', x.title)); clip.style.backgroundColor = ''; tile.className += ' hasico'; }
+    if (icons[u] === 1) return show();
+    var im = new Image();
+    im.onload = function () { icons[u] = 1; if (tile.parentNode) { show(); if (!overlay) drawFocus(); } };
+    im.onerror = function () { icons[u] = -1; };
+    icons[u] = 0; im.src = u;
+  }
+
   function tileFor(it) {
     var d, clip;
     if (it.type === 'sep') return el('div', 'sep');
     if (it.type === 'app' || it.type === 'settings') {
-      d = el('div', 'tile app' + (String(it.mark).length > 10 ? ' long' : '')); clip = el('div', 'clip', it.mark); d.appendChild(clip); d.appendChild(el('div', 'under', it.title)); return d;
+      d = el('div', 'tile app' + (String(it.mark).length > 10 ? ' long' : '')); clip = el('div', 'clip', it.mark); d.appendChild(clip); d.appendChild(el('div', 'under', it.title)); if (it.type === 'app') putIcon(d, clip, it); return d;
     }
     if (it.type === 'input') {
       d = el('div', 'tile inp'); clip = el('div', 'clip'); clip.appendChild(el('b', null, it.title));
@@ -358,6 +376,7 @@
     clip.appendChild(el('div', 'lbl', it.title));
     if (it.action === 'pin' && appIndex(it) >= 0) clip.appendChild(el('div', 'pin', '✓'));
     if (it.pct) { var b = el('div', 'bar'); b.style.width = it.pct + '%'; clip.appendChild(b); }
+    if (it.action === 'pin' || it.action === 'launch') putIcon(d, clip, it);
     d.appendChild(clip);
     return d;
   }
@@ -903,7 +922,7 @@
     if (preview) return;
     api('/diag').then(function (d) {
       var feed = Object.keys(d.feed).map(function (k) { return k.split(' ')[0] + ': ' + d.feed[k]; }).join(' · ');
-      $('diag').textContent = screen + ' · Samsung feed ' + (feed || 'not asked yet');
+      $('diag').textContent = screen + ' · icons ' + d.icons + (d.iconError ? ' (' + d.iconError + ')' : '') + ' · Samsung feed ' + (feed || 'not asked yet');
     }).catch(function () {});
   }
 
